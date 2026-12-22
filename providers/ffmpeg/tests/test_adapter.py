@@ -258,6 +258,22 @@ class FFmpegAdapterTests(unittest.TestCase):
                 if seconds < 1:
                     self.assertLessEqual(max(samples[6000:]), 129)
 
+    def test_stack_keeps_only_the_primary_clips_audio_tracks(self):
+        dual = os.path.join(self.tmp, "stack-dual.mp4")
+        silent = os.path.join(self.tmp, "stack-silent.mp4")
+        subprocess.run([FFMPEG, "-i", self.video, "-map", "0:v", "-map", "0:a", "-map", "0:a", "-c", "copy", dual],
+                       check=True, capture_output=True)
+        subprocess.run([FFMPEG, "-i", self.video, "-an", "-c", "copy", "-t", "1", silent],
+                       check=True, capture_output=True)
+        result = self.invoke("video.composite.stack@1", "video", dual, {"second_video": silent})
+        video = result["result"]["outputs"]["video"]["path"]
+        for track in ("0:a:0", "0:a:1"):
+            samples = subprocess.check_output([FFMPEG, "-v", "error", "-i", video, "-map", track,
+                                               "-ar", "8000", "-ac", "1", "-f", "u8", "-"])
+            self.assertAlmostEqual(len(samples) / 8000, 1, delta=0.08)
+        result = self.invoke("video.composite.stack@1", "video", silent, {"second_video": dual})
+        self.assertFalse(result["result"]["outputs"]["video"]["props"]["has_audio"])
+
     def test_crossfade_cannot_exceed_a_clip(self):
         bad = self.invoke("audio.edit.concat@1", "audio", self.audio, {"crossfade": 3})
         self.assertIn("crossfade", bad["error"]["message"])
@@ -480,6 +496,27 @@ class FFmpegAdapterTests(unittest.TestCase):
     def test_normalize_keeps_the_input_sample_rate(self):
         res = self.invoke("audio.master.normalize@1", "audio", self.audio)
         self.assertEqual(res["result"]["outputs"]["audio"]["props"]["sample_rate"], 16000)
+
+    def test_layered_audio_offset_delays_all_surround_channels(self):
+        bed = os.path.join(self.tmp, "surround-bed.wav")
+        layer = os.path.join(self.tmp, "surround-layer.wav")
+        for source, path in (
+            ("anullsrc=r=48000:cl=5.1:d=1.5", bed),
+            ("aevalsrc=0.25*sin(2*PI*440*t)|0|0.25*sin(2*PI*440*t)|0|0|0:s=48000:d=0.25:c=5.1", layer),
+        ):
+            subprocess.run([FFMPEG, "-f", "lavfi", "-i", source, "-c:a", "pcm_s16le", path],
+                           check=True, capture_output=True)
+        result = self.invoke("audio.mix.tracks@1", "audio", bed,
+                             {"extra_audio": layer, "offset_sec": 0.5, "mix_volume": 1})
+        out = result["result"]["outputs"]["audio"]["path"]
+        for channel in ("FL", "FC"):
+            with self.subTest(channel=channel):
+                samples = subprocess.check_output([
+                    FFMPEG, "-v", "error", "-i", out, "-af", f"pan=mono|c0={channel}",
+                    "-ar", "8000", "-f", "u8", "-",
+                ])
+                self.assertEqual(set(samples[:3900]), {128})
+                self.assertGreater(max(samples[4100:5900]), 150)
 
     def test_ogg_from_low_sample_rate_audio(self):
         for cap, port, path in (("audio.format.convert@1", "audio", self.audio),
