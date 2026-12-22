@@ -1305,7 +1305,7 @@ def video_composite_stack(inp, s, out_dir):
     out = os.path.join(out_dir, "stacked.mp4")
     args = ["-i", inp, "-i", second, "-filter_complex", fc, "-map", "[v]"]
     if info["has_audio"]:
-        args += ["-map", "0:a?"]
+        args += ["-map", "0:a?", "-af", "apad", "-ar", "48000", "-shortest"]
     args += _video_encode_args("mp4") + [out]
     _run(args)
     return {"video": _video_out(out, "mp4")}
