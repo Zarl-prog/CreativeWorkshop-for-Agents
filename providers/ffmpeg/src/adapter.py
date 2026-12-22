@@ -1385,7 +1385,7 @@ def audio_mix_tracks(inp, s, out_dir):
     for idx in range(1, len(tracks)):
         chain = [f"volume={vol:.3f}"]
         if delay_ms > 0:
-            chain.append(f"adelay={delay_ms}|{delay_ms}")
+            chain.append(f"adelay={delay_ms}:all=1")
         filters.append(f"[{idx}:a]{','.join(chain)}[a{idx}]")
         labels.append(f"[a{idx}]")
     filters.append(f"{''.join(labels)}amix=inputs={len(tracks)}:duration=longest:normalize=0[aout]")

@@ -454,6 +454,27 @@ class FFmpegAdapterTests(unittest.TestCase):
         res = self.invoke("audio.master.normalize@1", "audio", self.audio)
         self.assertEqual(res["result"]["outputs"]["audio"]["props"]["sample_rate"], 16000)
 
+    def test_layered_audio_offset_delays_all_surround_channels(self):
+        bed = os.path.join(self.tmp, "surround-bed.wav")
+        layer = os.path.join(self.tmp, "surround-layer.wav")
+        for source, path in (
+            ("anullsrc=r=48000:cl=5.1:d=1.5", bed),
+            ("aevalsrc=0.25*sin(2*PI*440*t)|0|0.25*sin(2*PI*440*t)|0|0|0:s=48000:d=0.25:c=5.1", layer),
+        ):
+            subprocess.run([FFMPEG, "-f", "lavfi", "-i", source, "-c:a", "pcm_s16le", path],
+                           check=True, capture_output=True)
+        result = self.invoke("audio.mix.tracks@1", "audio", bed,
+                             {"extra_audio": layer, "offset_sec": 0.5, "mix_volume": 1})
+        out = result["result"]["outputs"]["audio"]["path"]
+        for channel in ("FL", "FC"):
+            with self.subTest(channel=channel):
+                samples = subprocess.check_output([
+                    FFMPEG, "-v", "error", "-i", out, "-af", f"pan=mono|c0={channel}",
+                    "-ar", "8000", "-f", "u8", "-",
+                ])
+                self.assertEqual(set(samples[:3900]), {128})
+                self.assertGreater(max(samples[4100:5900]), 150)
+
     def test_ogg_from_low_sample_rate_audio(self):
         for cap, port, path in (("audio.format.convert@1", "audio", self.audio),
                                 ("video.audio.extract@1", "video", self.video)):
